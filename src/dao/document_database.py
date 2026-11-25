@@ -43,7 +43,7 @@ class DocumentDatabase:
     def __init__(self, db_name= None, initialize_tables = True):
         if not db_name:
             config = get_config()
-            path = config.get_config_path
+            path = config.get_config_path('paths', 'database')
             if not Path(path).exists():
                 raise InvalidPathException("Invalid path provided for database")
             self.db_name = path.as_posix()
@@ -51,7 +51,7 @@ class DocumentDatabase:
         else:
             self.db_name = db_name
 
-        self._transaction_conn: Optional[sqlite3.Connection] = None
+        self._transaction_conn: sqlite3.Connection | None = None
         if initialize_tables:
             self.create_tables()
 

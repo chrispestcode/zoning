@@ -1,7 +1,7 @@
 paths:  # relative to the project root (the folder with pyproject.toml)
-  data: corpus
+  data: src/corpus
   evals: evals
-  database: document_database.db
+  database: src/dao/document_database.db
   review_queue: logs/review_queue.jsonl   # IDs that failed to load, for human review
   logs:
     evals: logs/evals

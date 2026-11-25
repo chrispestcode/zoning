@@ -29,8 +29,8 @@ from tqdm import tqdm
 
 from content_generator import ContentGenerator
 from models.contracts import DerivativeCreate, QAPairCreate, Status, QAPairModel
-from document_database import DocumentDatabase
-from qdrant import QdrantManager
+from dao.document_database import DocumentDatabase
+from qdrant import QdrantReader
 from utils.load_config import get_config
 
 
@@ -267,16 +267,14 @@ def evaluate(eval_file: Path, top_k: int = 10) -> dict[str, float]:
     """Query Qdrant with each eval question, log per-query metrics, and return MAP and MRR."""
     eval_set = load_eval_set(eval_file)
     logger.info(f"Evaluating {len(eval_set)} questions from {eval_file}")
-    qdrant_manager = QdrantManager(initialize=False)  # Don't initialize collections on startup
+    qdrant_reader = QdrantReader()
 
     query_pairs: list[tuple[list[int], list[int]]] = []
     individual_results = []
     for pair in eval_set:
         question = pair["question"]
         predicted = pair["doc_ids"]
-        results = qdrant_manager.query_qdrant(question, top_k=top_k)
-        if isinstance(results, dict):  # query_qdrant returns {"results": []} on failure
-            results = results.get("results", [])
+        results = qdrant_reader.search(question, top_k=top_k)
         actual = [item.payload.get("document_id") for item in results]
         result = {
             "question": {question},

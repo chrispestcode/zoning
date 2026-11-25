@@ -11,7 +11,7 @@ from docling.document_converter import DocumentConverter, PdfFormatOption
 from loguru import logger
 from tqdm import tqdm
 
-from document_database import DocumentDatabase
+from dao.document_database import DocumentDatabase
 from utils.device import get_device
 from utils.load_config import get_config
 
@@ -128,16 +128,4 @@ class PdfParser:
         log_ctx.info(f"Successfully stored text and obtained document_id {document_id}.")
         log_ctx.info(f"Document processing completed: {time.time() - start_time:.2f} seconds")
         return document_id
-
-def main():
-    processor = PdfParser()
-    corpus_dir = "/home/tchrisp/projects/modern_search/corpus/"
-    i = 1
-    for file in tqdm(os.listdir(corpus_dir), desc=f"Processing file {i} of {len(os.listdir(corpus_dir))}..."):
-        processor.process_pdf( corpus_dir + file)
-        i+=1
-
-if __name__ == "__main__":
-    pass
-    #main()
 
