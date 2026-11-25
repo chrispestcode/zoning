@@ -68,7 +68,7 @@ def get_data_dir() -> Path:
 
 def get_qdrant_host():
     config = get_config()
-    return os.path.expandvars(config.get_config_path('urls', 'qdrant-host'))
+    return config.get_config_value('urls', 'qdrant-host')
 
 
 

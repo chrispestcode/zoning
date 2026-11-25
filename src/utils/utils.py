@@ -31,14 +31,13 @@ def _initialize_logger():
 
     try:
         _loguru_logger.level("EVAL", no=22, color="<bold><yellow>")
-    except TypeError:
+        _loguru_logger.add(sys.stderr, format=dynamic_formatter, level="INFO")
+
+        _loguru_logger.eval = lambda message, *args, **kwargs: _loguru_logger.log(
+            "EVAL", message, *args, **kwargs
+        )
+    except (TypeError, ValueError):
         pass  # Already registered if reloaded
-
-    _loguru_logger.add(sys.stderr, format=dynamic_formatter, level="INFO")
-
-    _loguru_logger.eval = lambda message, *args, **kwargs: _loguru_logger.log(
-        "EVAL", message, *args, **kwargs
-    )
 
     return _loguru_logger
 

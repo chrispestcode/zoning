@@ -4,7 +4,7 @@ from langchain_community.embeddings import HuggingFaceBgeEmbeddings
 from langchain_experimental.text_splitter import SemanticChunker
 from loguru import logger
 
-from document_database import DocumentDatabase
+from dao.document_database import DocumentDatabase
 from models.contracts import DocumentModel, Status
 from utils.device import clean_device_memory, get_device
 
