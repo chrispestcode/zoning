@@ -1,13 +1,17 @@
+import os
+
 import streamlit as st
 import requests
-import re
 import base64
 from io import BytesIO
 from PIL import Image
 from streamlit_image_zoom import image_zoom
 
+class InvalidMessageException(Exception):
+    pass
+
 # --- Configuration ---
-API_URL = "http://localhost:8003/search"
+API_URL = os.getenv("API_URL", "http://localhost:8003/search")
 PAGE_TITLE = "Semantic Search"
 PAGE_ICON = "🔍"
 
@@ -112,7 +116,9 @@ if search_button and st.session_state.query:
         try:
             response = requests.post(API_URL, json={"query": query_text})
             response.raise_for_status()
-            st.session_state.results = response.json().get("response", {})
+            st.session_state.results = response.json().get("response", {}).get("text_response")
+            if not st.session_state.results:
+                raise InvalidMessageException("Text could not be retrieved from response.")
         except requests.exceptions.RequestException as e:
             st.error(f"Error connecting to backend API: {e}")
             st.session_state.results = None
@@ -133,8 +139,8 @@ if st.session_state.results is not None:
          st.info("No results found for your query.")
     else:
         st.write(text_response)
-        query_documents = st.session_state.results.get("query_documents")
-        query_forms = st.session_state.results.get("query_forms")
+        query_documents = st.session_state.results.get("query_documents") or {}
+        query_forms = st.session_state.results.get("query_forms") or []
         st.subheader(f"Search Results ({len(query_documents)} found):")
         # # Iterate through results
         # for idx, (score, content, doc_name, type_name) in enumerate(zip(scores, contents, doc_names, types)):
@@ -143,7 +149,7 @@ if st.session_state.results is not None:
         for idx, document in enumerate(query_documents):
             with st.container(border=True):
                 st.subheader(f"Result #{idx + 1}")
-                document_data = query_documents.get(document)
+                document_data = query_documents.get(document, {})
                 st.caption(
                     f"Document: {document_data.get('FileName')}"
                     if document_data and document_data.get("FileName")

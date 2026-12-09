@@ -8,13 +8,14 @@ from qdrant import QdrantReader
 from content_generator import ContentGenerator
 
 
-def hit(chunk_id, document_id, text):
+def hit(chunk_id, document_id, text, file_name=None):
     """Builds a search hit with the payload fields the endpoint reads.
 
     Args:
         chunk_id: Chunk ID and point ID.
-        document_id: Parent document.
+        document_id: Parent text document.
         text: Chunk text sent to the answer generator.
+        file_name: Text document's file name, or None for ``"<document_id>.pdf"``.
 
     Returns:
         A ``ScoredPoint`` as ``QdrantReader.search`` returns it.
@@ -26,31 +27,32 @@ def hit(chunk_id, document_id, text):
     """
     return models.ScoredPoint(
         id=chunk_id, version=0, score=0.9,
-        payload={"chunk_id": chunk_id, "document_id": document_id, "chunk_text": text},
+        payload={"chunk_id": chunk_id, "document_id": document_id, "chunk_text": text,
+                 "file_name": file_name or f"{document_id}.pdf", "document_type": "PDF"},
     )
 
 
-def document_payload(document_id, file_name, forms=()):
-    """Builds a stored document payload as ``QdrantReader.get_documents`` returns it.
+def supplemental_payload(document_id, file_name, forms=()):
+    """Builds a supplemental payload as ``QdrantReader.get_supplemental_documents`` returns it.
 
     Args:
-        document_id: Document ID.
-        file_name: File name.
+        document_id: Text document the forms belong to.
+        file_name: Text document's file name.
         forms: Stored form dicts, see ``stored_form``.
 
     Returns:
-        The document payload dict.
+        The supplemental payload dict.
 
     Example:
-        A document with one form::
+        A text document with one form::
 
-            self.reader.get_documents.return_value = {1: document_payload(1, "one.pdf", [stored_form(5, 1)])}
+            self.reader.get_supplemental_documents.return_value = {1: supplemental_payload(1, "one.pdf", [stored_form(5, 1)])}
     """
     return {"document_id": document_id, "file_name": file_name, "document_type": "PDF", "forms": list(forms)}
 
 
 def stored_form(form_id, document_id):
-    """Builds a form as stored in a document payload, with snake_case keys.
+    """Builds a form as stored in a supplemental payload, with snake_case keys.
 
     Args:
         form_id: Form ID.
@@ -62,7 +64,7 @@ def stored_form(form_id, document_id):
     Example:
         Paired with ``response_form`` to check key renaming::
 
-            document_payload(1, "one.pdf", [stored_form(5, 1)])
+            supplemental_payload(1, "one.pdf", [stored_form(5, 1)])
     """
     return {
         "form_id": form_id, "document_id": document_id, "form_title": f"Form {form_id}",
@@ -109,43 +111,50 @@ class SearchEndpointTest(unittest.IsolatedAsyncioTestCase):
         return await search_documents(QueryRequest(query=query), reader=self.reader, generator=self.generator)
 
     async def test_search_documents(self):
-        # (case, hits, stored documents, expected response)
+        one = {"DocumentId": 1, "FileName": "one.pdf", "DocumentType": "PDF"}
+        two = {"DocumentId": 2, "FileName": "two.pdf", "DocumentType": "PDF"}
+
+        # (case, hits, supplemental documents, expected response)
         test_cases = [
             [
                 "builds response from payloads",
-                [hit(10, 1, "first"), hit(11, 2, "second"), hit(12, 1, "third")],
-                {1: document_payload(1, "one.pdf", [stored_form(5, 1)]), 2: document_payload(2, "two.pdf")},
+                [hit(10, 1, "first", "one.pdf"), hit(11, 2, "second", "two.pdf"), hit(12, 1, "third", "one.pdf")],
+                {1: supplemental_payload(1, "one.pdf", [stored_form(5, 1)]), 2: supplemental_payload(2, "two.pdf")},
                 {
                     "text_response": {"text_response": "answer"},
-                    "query_documents": {
-                        1: {"DocumentId": 1, "FileName": "one.pdf", "DocumentType": "PDF"},
-                        2: {"DocumentId": 2, "FileName": "two.pdf", "DocumentType": "PDF"},
-                    },
+                    "query_documents": {1: one, 2: two},
                     "query_forms": [response_form(5, 1)],
                 },
             ],
             [
-                "missing document is None and adds no forms",
-                [hit(10, 1, "first"), hit(11, 3, "second")],
-                {1: document_payload(1, "one.pdf", [stored_form(5, 1)]), 3: None},
+                "missing supplemental keeps file name and adds no forms",
+                [hit(10, 1, "first", "one.pdf"), hit(11, 2, "second", "two.pdf")],
+                {1: supplemental_payload(1, "one.pdf", [stored_form(5, 1)]), 2: None},
                 {
                     "text_response": {"text_response": "answer"},
-                    "query_documents": {
-                        1: {"DocumentId": 1, "FileName": "one.pdf", "DocumentType": "PDF"},
-                        3: None,
-                    },
+                    "query_documents": {1: one, 2: two},
                     "query_forms": [response_form(5, 1)],
+                },
+            ],
+            [
+                "file name comes from the hit, not the supplemental payload",
+                [hit(10, 1, "first", "one.pdf")],
+                {1: supplemental_payload(1, "stale.pdf")},
+                {
+                    "text_response": {"text_response": "answer"},
+                    "query_documents": {1: one},
+                    "query_forms": [],
                 },
             ],
             ["no hits returns empty response", [], {}, {}],
         ]
 
-        for case, hits, documents, expected_response in test_cases:
+        for case, hits, supplemental, expected_response in test_cases:
             with self.subTest(case=case):
                 self.reader.reset_mock(return_value=True, side_effect=True)
                 self.generator.get_chunk_response.reset_mock()
                 self.reader.search.return_value = hits
-                self.reader.get_documents.return_value = documents
+                self.reader.get_supplemental_documents.return_value = supplemental
 
                 result = await self._search()
 
@@ -155,18 +164,19 @@ class SearchEndpointTest(unittest.IsolatedAsyncioTestCase):
                     self.generator.get_chunk_response.assert_awaited_once_with(
                         "setback rules", [h.payload["chunk_text"] for h in hits]
                     )
-                    self.reader.get_documents.assert_called_once_with(list(documents))
+                    self.reader.get_supplemental_documents.assert_called_once_with(list(supplemental))
                 else:
                     self.generator.get_chunk_response.assert_not_awaited()
-                    self.reader.get_documents.assert_not_called()
+                    self.reader.get_supplemental_documents.assert_not_called()
 
     async def test_document_ids_deduplicated_in_hit_order(self):
         self.reader.search.return_value = [hit(10, 2, "a"), hit(11, 1, "b"), hit(12, 2, "c")]
-        self.reader.get_documents.return_value = {2: None, 1: None}
+        self.reader.get_supplemental_documents.return_value = {2: None, 1: None}
 
-        await self._search()
+        result = await self._search()
 
-        self.reader.get_documents.assert_called_once_with([2, 1])
+        self.reader.get_supplemental_documents.assert_called_once_with([2, 1])
+        self.assertEqual(list(result["response"]["query_documents"]), [2, 1])
 
 
 if __name__ == "__main__":

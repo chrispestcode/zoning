@@ -6,6 +6,7 @@ from loguru import logger
 from llm.base import LLMBackend
 from dotenv import load_dotenv
 import os
+import json
 
 class ClaudeBackend(LLMBackend):
     """LLM backend strategy for Anthropic's Claude API.
@@ -60,3 +61,10 @@ class ClaudeBackend(LLMBackend):
         except anthropic.APIError as exc:
             logger.error(f"Claude API error: {exc}")
             raise RuntimeError("Claude backend request failed.") from exc
+
+    def get_response(self, raw: dict[str,str]) -> str:
+        return self._format_llm_json_response(raw).get('answer', None)
+
+    def _format_llm_json_response(self, raw: str) -> dict[str, str]:
+        cleaned = raw.strip().removeprefix('```json').removesuffix('```')
+        return json.loads(cleaned)

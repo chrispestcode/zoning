@@ -1,209 +1,247 @@
-# Testing Strategy: Ingest/Query Split
+# Testing Strategy
 
-**Current stage: unit tests only.** Unit tests are written as part of each phase. The other four test types (integration, regression, smoke and static) are designed here for review and are deferred; none of them will be built in this stage.
+**Current stage: unit tests only.** Unit tests are written as part of each phase. Every other layer below is designed here for review and deferred until its phase.
 
-| Type | What it proves | Runs against | Speed |
-|---|---|---|---|
-| Unit | Logic: payload shape, filters, call order, role checks | Mocks | Seconds |
-| Integration | Qdrant/AWS behave the way the code assumes | Real Qdrant in Docker, LocalStack | ~1 min |
-| Regression | Retrieval results did not change when they shouldn't | Real Qdrant + real embeddings | ~2 min |
-| Smoke | The whole system runs end to end | Everything, small fixture corpus | ~5 min |
-| Static | Files, imports and config references are consistent | Source tree | Seconds |
+## Test layers
 
----
+| Layer | What it proves | Runs against | When it runs | Speed |
+|---|---|---|---|---|
+| Unit | Logic: payloads, filters, call order, roles, SQL behaviour | Mocks; SQLite in a temp file for DAO code | Every change | Seconds |
+| DAO contract | Both database classes behave identically | SQLite always; Postgres service when available | Every change (SQLite), before merge (Postgres) | Seconds / ~30s |
+| Integration | External services behave the way the code assumes | Postgres + Qdrant containers, LocalStack | Before merge | ~1–2 min |
+| Regression | Retrieval results did not change when they shouldn't | Qdrant with real embeddings, exact search | Phases that promise no behaviour change | ~2 min |
+| End-to-end | The deployed system works from upload to answer | Local compose stack, then staging on Porter | Before merge (local), after each staging deploy | ~5–10 min |
+| Static | Files, imports and config references are consistent | Source tree | Every change | Seconds |
 
-## 1. Existing issues that shape these tests
-
-These were found while designing the tests. Each one changes what a test can assume.
-
-**`/search` always returns an empty response today.** `backend.py` checks `isinstance(qdrant_results, dict)`, but `query_qdrant` returns a list, so the branch that builds the response never runs. The regression baseline therefore cannot be captured from `/search`. It is captured from `query_qdrant` directly (section 4).
-
-**`get_qdrant_host()` returns a filesystem path, not a URL.** It calls `get_config_path`, which resolves `http://localhost:6333` to `/Users/.../zoning/http:/localhost:6333`. Any code that relies on the default `qdrant_url` connects to the wrong address. Until task 1.8 fixes this, every test passes the URL explicitly.
-
-**Note: neighbouring text retrieval during querying will not function after Phase 1, but is probably necessary to pull additional context per chunk.** `get_results` expands each hit to neighbouring chunk IDs (`-3..+2`) through SQLite. Nothing calls it today, but once the query side stops reading SQLite (Phase 1), this expansion has no data source on the query side. Open question: whether to restore it, and how. The likely route is to store the neighbouring text (or neighbour chunk IDs that can be fetched from Qdrant) in the payload at ingest time.
-
-**`evals.py` has the same dict/list mismatch** (`isinstance(results, dict)` on line 278). The regression runner does not depend on `evals.py`.
+### Database rule
+- **Quick tests use SQLite.** Unit tests and the SQLite half of the contract suite use a fresh temp-file database per test, so they need no services.
+- **Postgres is the production database.** Every DAO behaviour is also proven against a real Postgres service (the contract suite), and the end-to-end suite runs only on Postgres.
+- **No test ever opens the real `document_database.db`.**
 
 ---
 
-## 2. Shared infrastructure (Phase 0)
+## 1. Known issues that shape these tests
 
-### Test Qdrant
-- `docker-compose.test.yml` runs one Qdrant container with a pinned image version. It sets `QDRANT__SERVICE__API_KEY` and `QDRANT__SERVICE__READ_ONLY_API_KEY` to fixed test values.
-- It listens on a different port (`6343`) from your dev Qdrant, so tests can never touch dev data.
-- Each test creates collections with a random suffix (`test_text_<uuid>`) and drops them on teardown. Tests can then run in any order and leave nothing behind.
+**Resolved in Phase 1:**
+- `/search` always returned an empty response.
+- `get_qdrant_host()` returned a file path.
+- `evals.py` had the same dict/list mismatch as `/search`.
 
-### Vectors
-Integration tests use **seeded random 1024-d vectors**, not BGE. They test Qdrant behaviour (permissions, filters, aliases), not embedding quality, and loading the model would add ~10s per run. Regression and smoke tests use the real model.
+**Open: neighbouring text retrieval.** Neighbouring text retrieval during querying will not function after Phase 1, but is probably necessary to pull additional context per chunk. `get_results` expanded each hit to neighbouring chunk IDs (`-3..+2`) through SQLite, and the query side no longer reads the database. If this is restored, neighbour text (or neighbour chunk IDs that can be fetched from Qdrant) has to be stored in the payload at ingest time.
 
-### Fixture corpus
-- 3 PDFs in `test/fixtures/pdfs/`: the three smallest files in `corpus/`, or generated one-page PDFs with known text.
-- Generated PDFs are better for smoke tests, because the expected chunk text is known exactly. Real corpus files are better for regression, because they reflect production content.
-- Tests run against a temp-dir SQLite database, never `document_database.db`.
+**Open: SQLite and Postgres differ in ways the code may silently rely on.** The contract suite exists to catch these:
+
+| Difference | Risk |
+|---|---|
+| Row order without `ORDER BY` | SQLite usually returns insertion order; Postgres guarantees nothing. Any method whose callers depend on order breaks. |
+| Timestamps | SQLite stores `STRFTIME` strings; Postgres `TIMESTAMPTZ` comes back as `datetime`, but the models declare `CreatedAt: str`. |
+| Binary columns | `BLOB` vs `BYTEA`. Embeddings and compressed derivatives must round-trip byte for byte. |
+| New row IDs | `cursor.lastrowid` vs `RETURNING id`. |
+| Parameter placeholders | `?` vs `%s`. |
+| Error types | `sqlite3.Error` vs `psycopg.Error`. The chunker and embedder currently catch `sqlite3.Error` directly. |
+| Transactions | Postgres aborts the whole transaction after any error; SQLite does not. |
+| Bound-parameter limits | They differ, which affects `get_chunks_by_ids` batching. |
+
+---
+
+## 2. Shared infrastructure
+
+### Local services
+`docker-compose.test.yml` runs pinned versions of:
+- **Postgres**, on a port separate from any dev database.
+- **Qdrant**, with test values for `QDRANT__SERVICE__API_KEY` and `QDRANT__SERVICE__READ_ONLY_API_KEY`. Production uses Qdrant Cloud with database API keys (one read-write, one read-only). The local container reproduces the same read/write split.
+- **LocalStack**, for S3 and SQS. Added in Phase 6.
+
+### Isolation
+- **SQLite tests:** a new temp-file database per test.
+- **Postgres tests:** a new schema per test class (`test_<uuid>`), created from the migration files and dropped on teardown. Tests run in any order and leave nothing behind.
+- **Qdrant tests:** collections named `test_<collection>_<uuid>`, dropped on teardown.
+
+### Vectors and fixtures
+- **Integration tests** use seeded random 1024-d vectors, not BGE.
+- **Regression and end-to-end tests** use the real model.
+- **Fixture corpus:** 3 PDFs in `test/fixtures/pdfs/`. Generated one-page PDFs with known text for end-to-end, real corpus files for regression.
+- **LLM:** a stub `LLMBackend` that returns fixed JSON in every automated layer. A separate opt-in run can use the real backend.
 
 ### Layout and commands
 ```
 test/
-  unit/          existing suite, always runs
-  integration/   skipped unless QDRANT_TEST_URL is set
+  unit/          always runs; SQLite and mocks only
+  contract/      SQLite always; Postgres skipped unless POSTGRES_TEST_URL is set
+  integration/   skipped unless the compose services are up
   regression/    skipped unless REGRESSION_BASELINE exists
-  smoke/         skipped unless SMOKE=1
+  e2e/           skipped unless E2E_TARGET is set (local | staging)
 ```
-Skips use `unittest.skipUnless`, so `discover -s test` with no environment still runs only unit tests.
 
 | Command | Runs |
 |---|---|
-| `make test-unit` | `python -m unittest discover -s test/unit` |
-| `make test-integration` | starts the compose file, runs `test/integration`, stops the compose file |
-| `make test-regression` | `test/regression` against the dev Qdrant (read-only key) |
-| `make test-smoke` | starts the compose file, runs the fixture pipeline, then `test/smoke` |
-| `make test-static` | ruff, import grep, config path check |
+| `make test-unit` | `test/unit` and `test/contract`, SQLite only |
+| `make test-contract` | `test/contract` on SQLite and on Postgres (starts Postgres) |
+| `make test-integration` | starts compose, runs `test/integration`, stops compose |
+| `make test-regression` | `test/regression` with the read-only key |
+| `make test-e2e-local` | starts compose, runs the fixture pipeline, then `test/e2e` |
+| `make test-e2e-staging` | `test/e2e` against the staging URLs, using staging secrets |
+| `make test-static` | ruff, import checks, config path check |
 
 ---
 
-## 3. Integration tests
+## 3. DAO contract tests
 
-**How:** each test builds a real `QdrantWriter` or `QdrantReader` pointed at the test container with a specific key, performs one operation, and asserts on what Qdrant actually returns or stores. There are no mocks in this layer.
+**How:** one test mixin, `DocumentDatabaseContract`, holds every test and talks only to `self.db`. Two subclasses provide the database:
+- `SqliteContractTest` builds `SqliteDocumentDatabase` on a temp file. Always runs.
+- `PostgresContractTest` builds `PostgresDocumentDatabase` on a fresh schema. Skipped unless `POSTGRES_TEST_URL` is set.
 
-### Phase 1: permissions and deletion
+The same test code proves both classes behave identically. A test written once can't drift between the two.
+
+### Coverage
+| Area | Cases |
+|---|---|
+| Schema | Tables, constraints and indexes exist after migration; migrating twice is a no-op |
+| Inserts | Each `insert_*` returns the new IDs in input order; a failed row is reported and the others still insert |
+| Reads | Each `get_*` returns the models that were inserted; empty tables return `[]`; missing IDs map to `None` where documented |
+| Ordering | Every method callers depend on returns a stable, explicit order |
+| Types | Embedding bytes and compressed derivative text round-trip exactly; timestamps come back as strings in one format; unicode text is preserved |
+| Status | `update_*_status` and `complete_documents` move only the intended rows; `complete_documents` waits until all of a document's chunks are done |
+| Transactions | `transaction()` commits both writes or neither; an error rolls back; nested calls join the outer one; the connection is usable after a rollback (the Postgres aborted-transaction case) |
+| Errors | Both classes raise the same database-agnostic error type |
+| Batching | `get_chunks_by_ids` with more IDs than either database's parameter limit |
+| Injection | Values containing quotes, `;` and SQL keywords are stored literally and drop nothing |
+| Review queue | Failed IDs are recorded in the same format by both classes |
+
+---
+
+## 4. Integration tests
+
+**How:** real clients against the compose services. No mocks.
+
+### Qdrant (Phases 1–2)
 | Case | Assertion |
 |---|---|
 | Writer upserts with the write key | Points exist with the full payload schema |
 | Reader searches with the read key | Results come back, built from payload only |
-| Upsert with the read key | `UnexpectedResponse` with status 403; point count unchanged |
-| Delete with the read key | 403; points still present |
-| Create collection with the read key | 403 |
+| Upsert, delete or create collection with the read key | 403; nothing changed |
 | Any request with no key | 401 |
-| `delete_document_points(doc)` | All points with that `document_id` are gone; other documents untouched |
-| `delete_document_points(doc, keep_chunk_ids=new)` | Only the old chunks are gone; the new chunks remain |
-| Replace document (upsert, then delete) | A search during the operation never returns zero results for that document |
-| Delete a document with no points | No error; count unchanged |
-| Payload index on `document_id` | `get_collection().payload_schema` contains it |
+| `delete_document_points(doc)` | All of that document's points are gone; other documents untouched |
+| `delete_document_points(doc, keep_chunk_ids=new)` | Only the old chunks are gone |
+| Replace a document | Searches during the replacement never return zero results for it |
+| Payload index | `document_id` appears in the collection's payload schema |
+| Documents collection | Vectorless collection accepts points and returns them by ID |
+| Versioning (Phase 2) | Alias switch, dual writes during a build, deletes during a build stay deleted after promotion, a count mismatch blocks promotion, rollback, dropping the live version is refused |
 
-The "never returns zero" case uses a background thread that searches in a loop while the replace runs. It is the only concurrent test, and it can be dropped if it proves flaky.
-
-### Phase 2: versioning
+### Postgres (Phase 4)
 | Case | Assertion |
 |---|---|
-| Migrate `text` → `text_v1` + alias | Search through `text` returns the same IDs as before the migration |
-| `build_version(v2)` | `text_v2` exists with the same point count as `text_v1` |
-| Upsert during a build | Point lands in both `text_v1` and `text_v2` |
-| Delete during a build | Point is removed from both collections |
-| Delete during a build, then promote | Deleted document is absent after the alias switch |
-| `promote(v2)` with a count mismatch | Raises; alias still points to `v1` |
-| `promote(v2)` | Alias points to `v2`; search works through it |
-| `rollback()` | Alias points back to `v1` |
-| `drop_version(v1)` while the alias points to `v1` | Refused |
-| Reader starts with an alias whose model does not match config | Refuses to start |
+| Migrations from empty | Schema matches the migration files |
+| Data migration from SQLite | Row counts, IDs and checksums of binary columns match the source |
+| Connection pool | Concurrent reads succeed; the pool recovers after the server restarts |
+| Two writers | Two ingest processes writing at once leave no partial documents |
+
+### AWS (Phase 6)
+S3 and SQS run in LocalStack:
+- A presigned upload lands under `uploads/`.
+- A presigned URL used for a different key is rejected.
+- An upload produces a queue message.
+- The worker processes a message.
+- A corrupt PDF goes to the review queue, not an endless retry.
+- A re-upload leaves only the new chunks.
+- Delete removes the document.
+
+LocalStack does not enforce IAM; see section 8.
 
 ### Phase 3
-This phase reruns the Phase 1 and Phase 2 suites unchanged from the new package locations. A pass proves the move changed nothing.
-
-### Phase 4: AWS
-S3 and SQS run in LocalStack, with the same compose approach.
-
-| Case | Assertion |
-|---|---|
-| Presigned URL from the upload API | A PUT to it succeeds; the object exists under `uploads/` |
-| Presigned URL used for a different key | Rejected by S3 |
-| Upload a PDF | An SQS message appears with the object key |
-| Worker consumes a message | Document ends up in SQLite and Qdrant; message deleted |
-| Worker gets a corrupt PDF | Entry in the review queue; message deleted, not retried forever |
-| Same file uploaded twice | Only the second version's chunks are in Qdrant |
-| Uploader delete endpoint | Points gone; SQLite status marked deleted |
-
-**IAM cannot be tested here.** LocalStack does not enforce IAM policies by default. Section 7 covers IAM.
+Reruns every integration suite unchanged from the new package locations.
 
 ---
 
-## 4. Regression tests
+## 5. Regression tests
 
-**Purpose:** prove that Phases 1 and 3, which promise no behaviour change, really changed no search results, and that a Phase 2 rebuild with the same model reproduces the index.
+**Purpose:** prove that the phases promising no behaviour change didn't change search results:
+- Phase 1 (payloads and the reader/writer split).
+- Phase 2 (a same-model rebuild).
+- Phase 3 (moving packages).
+- Phase 4 (switching the ingest database).
 
-### Baseline (captured once, before Phase 1)
-- The queries are the 30 questions from `evals/qa_pairs_*.jsonl`.
-- For each query, `query_qdrant(question, top_k=10)` runs against the current dev collection.
-- The runner records `(rank, chunk_id, score)` to `test/regression/baseline.json`, along with the model name, device and Qdrant version.
-- Searches use **`exact=True`** (`SearchParams(exact=True)`). HNSW is approximate, and a rebuilt graph can reorder near-ties. Exact search removes that source of noise, so any difference that remains is a real change.
+### Baseline
+- The 30 questions from `evals/qa_pairs_*.jsonl`.
+- `top_k=10`, recorded as `(rank, chunk_id, score)` along with the model, device and Qdrant version.
+- Searches use exact mode (`SearchParams(exact=True)`). HNSW is approximate, and a rebuilt graph can reorder near-ties. Exact search removes that noise, so any remaining difference is real.
 
-### Comparison
-| Phase | Pass criteria |
+### Pass criteria
+| Phase | Criteria |
 |---|---|
-| 1 (payload backfill, reader split) | Identical chunk IDs in identical order; scores within `1e-5` |
-| 2 (same-model rebuild into `v2`) | Identical chunk IDs in identical order; scores within `1e-4` |
-| 3 (package move) | Identical to the Phase 1 result |
-| Future model change | Not a regression test. Run evals instead; IDs are expected to differ |
+| 1, 3 | Identical chunk IDs in identical order; scores within `1e-5` |
+| 2 | Identical IDs and order after a same-model rebuild; scores within `1e-4` (re-embedded on the baseline device) |
+| 4 | Re-ingesting the fixture corpus through Postgres gives the same chunk texts, and therefore the same IDs and order |
+| Model change | Not a regression test. Run evals instead |
 
-Scores get a tolerance because embeddings computed on MPS and CPU can differ in the last float digits. Re-embedding in Phase 2 should run on the same device that produced the baseline.
-
-### Report
-On failure, the runner prints each query whose results differ, with the baseline and current top 10 side by side. A single mismatched query is a failure and needs explaining. There is no percentage threshold.
-
-### Coverage limits
-30 queries is a small sample. It catches systematic breakage, such as a wrong collection, a wrong model, a missing filter or a broken encoder. It will not catch a change that affects a narrow class of queries. If that matters, extend the set from the derivative questions in SQLite.
+### Limits
+30 queries catch systematic breakage, not narrow regressions. The set can be extended from derivative questions.
 
 ---
 
-## 5. Smoke tests
+## 6. End-to-end tests
 
-**How:** run the real entrypoints against the fixture corpus, a temp SQLite database and the test Qdrant, then call the real API over HTTP with `TestClient` or a running uvicorn.
+**How:** the real system with the stub LLM, driven over HTTP. There are two targets:
+- **Local:** the compose stack (Postgres, Qdrant, LocalStack) with services started from their Docker images.
+- **Staging:** the Porter staging environment, with Postgres, a staging Qdrant Cloud cluster and the deployed services. It runs after every staging deploy, and its failure blocks promotion to production.
 
 | Phase | Flow | Assertions |
 |---|---|---|
-| 1 | ingest fixtures → upsert → `POST /search` | 200; non-empty `text_response`; hits include a fixture document; query process opened no SQLite file |
-| 2 | Phase 1 flow + `build_version(v2)` → `promote` → `/search` | Same hits before and after promotion |
-| 3 | Same flow, using the new `ingest` and `query` entrypoints and their Docker images | Same as Phase 2; query image starts without docling installed |
-| 4 | upload API → presigned PUT → worker → `/search`; delete → `/search` | Uploaded document is searchable; after delete it is not |
-
-"Opened no SQLite file" is checked by running the query process with `DB_PATH` pointing at a path that does not exist. Any access then crashes immediately instead of passing silently.
-
-The LLM call in `/search` uses a stub backend (`LLMBackend` that returns fixed JSON). Smoke tests should not depend on Claude availability or cost money. A separate opt-in run with the real backend can be added if wanted.
+| 1–2 | ingest fixtures → upsert → `POST /search` | 200; non-empty answer; hits include a fixture document; the query service has no database credentials |
+| 3 | Same flow using the `ingest` and `query` images | Same results; the query image has no docling |
+| 4 | Same flow with ingest on Postgres | Same results as on SQLite |
+| 5 | Same flow on staging | Same results; TLS everywhere; the database and Qdrant are unreachable from outside |
+| 6 | upload → presigned PUT → worker → `/search`; re-upload; delete | Uploaded document searchable; re-upload leaves no old chunks; deleted document gone |
 
 ---
 
-## 6. Static checks (Phase 3)
+## 7. Static checks
 
 | Check | How |
 |---|---|
-| No old import paths | `grep -rE "from (pipeline\|dao\|qdrant\|content_generator)\b" ingest query core` returns nothing outside the allowed package |
-| `query` never imports ingest code | `python -c "import query.app, sys; assert not {'docling','dao','ingest'} & set(sys.modules)"` |
-| `core` imports nothing from `ingest`/`query` | Same check for `core` |
-| Every config path resolves | Script that walks `config.yaml` `paths.*` and asserts each one exists after `resolve_path` |
-| Project root is the same from every package | Script that imports `load_config` from each package and compares `PROJECT_ROOT` |
+| No old import paths | grep for pre-refactor module paths returns nothing |
+| `query` never imports ingest code | importing the query app loads no `docling`, `dao` or `ingest` modules |
+| `core` imports nothing from `ingest` or `query` | same check for `core` |
+| Every config path resolves | walk `paths.*` in `config.yaml` and assert each exists |
+| One project root | every package resolves the same root |
+| No SQLite-only SQL outside the SQLite class | grep for `STRFTIME`, `lastrowid`, `INSERT OR` and `?` placeholders outside `SqliteDocumentDatabase` |
 | Lint | `ruff check` |
 
 ---
 
-## 7. IAM (Phase 4): manual
+## 8. IAM (Phase 6): manual
 
-LocalStack cannot prove IAM, so this runs against the real AWS account with `aws iam simulate-principal-policy`, as a matrix of role × action × resource:
+LocalStack can't prove IAM, so this runs against the real cloud account with a policy simulator. The matrix is role × action × resource:
 
 | Role | Allowed | Must be denied |
 |---|---|---|
-| Upload API | `s3:PutObject` on `uploads/*` | `GetObject`, `DeleteObject`, any key outside `uploads/`, SQS |
-| Worker | `s3:GetObject` on `uploads/*`, `sqs:ReceiveMessage`/`DeleteMessage` | `PutObject`, other buckets |
-| Query API | nothing in S3/SQS | every S3 and SQS action |
+| Upload API | write objects under `uploads/` | read, delete, other prefixes, queue access |
+| Worker | read `uploads/`, receive and delete queue messages | writing objects, other buckets |
+| Query API | nothing in storage or queues | every storage and queue action |
 
-A script runs the matrix and prints pass/fail per cell. You run it, because it needs your AWS credentials.
+A script prints pass or fail per cell. You run it, because it needs your cloud credentials.
 
 ---
 
-## 8. Not covered
+## 9. Not covered
 
-- **Load and latency.** No performance tests are planned. Add them once there is a latency target.
-- **Answer quality.** This is what `evals/` is for, and the eval design is out of scope here.
-- **Concurrent SQLite writes.** Deferred along with transaction thread safety.
-- **Real LLM responses.** Smoke tests use a stub backend.
+- **Load and latency:** add once there are targets.
+- **Answer quality:** covered by `evals/`.
+- **Real LLM responses:** opt-in run only.
 
-## 9. Decisions
+## 10. Decisions
 
 Accepted:
-- Smoke tests use a stub LLM backend.
-- Integration and smoke tests use a separate test Qdrant on its own port, with temporary collections.
+- **Qdrant:** Qdrant Cloud, with separate read-write and read-only database API keys.
+- **Hosting:** self-hosted through Porter.
+- **Ingest database:** Postgres in deployed environments; SQLite for quick tests.
+- **LLM in automated tests:** stub backend.
+- **Test Qdrant:** a local container on its own port, with temporary collections.
 
 Open:
-1. Does Qdrant run locally in Docker or in Qdrant Cloud? This decides whether the read-only key setup in tests matches production.
-2. Fixture PDFs: generated (exact expected text) or the smallest corpus files (realistic)? The recommendation is generated for smoke and the real corpus for regression.
-3. Should these run only locally, or should a CI pipeline run unit + static on every push and the rest on demand?
-4. Regression search method and score tolerances (section 4).
-5. Whether and how to restore neighbouring text retrieval (section 1).
+1. Which cloud account Porter deploys into (AWS is assumed by the existing S3 code).
+2. What issues uploader and querier identities.
+3. Fixture PDFs: generated, or the smallest corpus files.
+4. CI scope: which layers run on every push and which on demand.
+5. Regression tolerances.
+6. Whether and how to restore neighbouring text retrieval.
