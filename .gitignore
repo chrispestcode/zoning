@@ -21,7 +21,10 @@ logs/
 
 # Storage
 *.db
+qdrant_storage/
 
 # Files
 *.json
 *.jsonl
+docs/PLAN.md
+docs/TESTING.md

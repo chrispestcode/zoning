@@ -30,8 +30,7 @@ class LLMFactory:
         Raises:
             ValueError: If the configured provider is not supported.
         """
-        provider: str = config.get_config_value("models","provider", "ollama")
-
+        provider: str = config.get_config_value("models","provider")
         match provider:
             case "ollama":
                 return OllamaBackend(
@@ -39,6 +38,6 @@ class LLMFactory:
                     model=config.get_config_value("models","ollama")
                 )
             case "claude":
-                return ClaudeBackend(model=config["models"]["claude"])
+                return ClaudeBackend(model=config.get_config_value("models", "claude"))
             case _:
                 raise ValueError(f"Unsupported LLM provider: '{provider}'")

@@ -1,0 +1,18 @@
+paths:  # relative to the project root (the folder with pyproject.toml)
+  data: src/corpus
+  evals: evals
+  database: src/dao/document_database.db
+  review_queue: logs/review_queue.jsonl
+  logs:
+    evals: logs/evals
+  test: test_path
+
+urls:
+  qdrant-host: ${QDRANT_HOST}
+  ollama-host: http://127.0.0.1:11435/api/generate
+
+models:
+  provider: claude
+  ollama: qwen3.5:4b
+  claude: claude-sonnet-4-6
+  embedding_model: BAAI/bge-large-en-v1.5

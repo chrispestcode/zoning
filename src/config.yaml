@@ -8,11 +8,11 @@ paths:  # relative to the project root (the folder with pyproject.toml)
   test: test_path
 
 urls:
-  qdrant-host: http://localhost:6333
+  qdrant-host: https://71860010-1364-4171-8807-89bbf778c274.us-east-1-1.aws.cloud.qdrant.io
   ollama-host: http://127.0.0.1:11435/api/generate
 
 models:
   provider: claude   # ollama | claude (claude reads ANTHROPIC_API_KEY)
-  ollama: qwen3:8b
+  ollama: qwen3.5:4b
   claude: claude-sonnet-4-6
   embedding_model: BAAI/bge-large-en-v1.5

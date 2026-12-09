@@ -127,15 +127,15 @@ class ContentGenerator:
                 system=RESPONSE_PROMPT,
                 prompt="\n".join(input_parts),
             )
-
-            answer = self.format_llm_json_response(raw).get('answer', None)
+            try:
+                answer = self._backend.get_response(raw)
+            except Exception as exc:
+                logger.error(f"get_chunk_response failed for: {exc} \n ==== RESPONSE ===== \n {raw}")
+                raise
             if not answer:
                 logger.warning("Did not generate response for given query")
             return {"text_response": answer}
         except Exception as exc:
+            # TODO: DLQ raw text needs to be added
             logger.error(f"get_chunk_response failed: {exc}")
             return {"text_response": "An error occurred while generating the response."}
-        
-    def format_llm_json_response(self, raw: str) -> dict[str, str]:
-        cleaned = raw.strip(raw.strip().removeprefix("```json").removesuffix("```"))
-        return json.loads(cleaned)

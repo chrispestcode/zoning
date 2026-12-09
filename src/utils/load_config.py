@@ -55,7 +55,7 @@ class Config:
     def get_config_value(self, *keys):
         path_dict = self.config
         for key in keys:
-            path_dict = path_dict[key]
+            path_dict = path_dict.get(key)
         return os.path.expandvars(path_dict)
 
 @cache

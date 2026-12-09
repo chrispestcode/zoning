@@ -14,5 +14,9 @@
 
 | Pure (example allowed) | Impure (no example) |
 |---|---|
-| `build_chunk_payload`, `build_document_payload`, `_as_text`, `_to_response_fields` | `_api_key` (reads env), `_connect` (opens client), `get_qdrant_reader` / `get_content_generator` (cached factories) |
+| `build_chunk_payload`, `build_supplemental_payload`, `_as_text`, `_to_response_fields` | `_api_key` (reads env), `_connect` (opens client), `get_qdrant_reader` / `get_content_generator` (cached factories) |
 | Test builders: `make_chunk`, `make_document`, `make_form`, `chunk_point`, `hit` | `collect_pdf_files` (filesystem), `parse_args` (may read `sys.argv`), `_start_patch`, `make_corpus` |
+
+## .MD Structure
+- **Table of Contents** .md documents should contain a bulleted table of contents at the start of the text for each heading.
+- Provide at least one descriptive sentence for subsection about the purpose and scope of its content.

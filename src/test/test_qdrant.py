@@ -7,7 +7,7 @@ from qdrant_client import models
 
 from models.contracts import ChunkModel, DocumentModel, FormModel, Status
 from qdrant import (
-    DOCUMENT_COLLECTION,
+    SUPPLEMENTAL_DOCUMENTS_COLLECTION,
     READ_KEY_ENV,
     TEXT_COLLECTION,
     TEXT_VECTOR,
@@ -16,10 +16,10 @@ from qdrant import (
     QdrantReader,
     QdrantWriter,
     build_chunk_payload,
-    build_document_payload,
+    build_supplemental_payload,
 )
 
-QDRANT_URL = "http://qdrant.test:6333"
+DUMMY_QDRANT_URL = "http://qdrant.test:6333"
 TIMESTAMP = "2024-01-01 12:00:00.000"
 
 
@@ -117,10 +117,10 @@ def form_payload(form_id, document_id=1, title="Form A"):
         title: Form title.
 
     Returns:
-        The snake_case form dict stored in a document payload.
+        The snake_case form dict stored in a supplemental payload.
 
     Example:
-        Spelling out the expected forms of a document payload::
+        Spelling out the expected forms of a supplemental payload::
 
             self.assertEqual(payload["forms"], [form_payload(5)])
     """
@@ -201,7 +201,7 @@ class PayloadTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertEqual(build_chunk_payload(chunk, document), expected_result)
 
-    def test_build_document_payload(self):
+    def test_build_supplemental_payload(self):
         document = make_document(1, "zoning.pdf")
         bytes_form = make_form(5, title="Form A")
         bytes_form.FormTitle = b"Form A"
@@ -218,12 +218,12 @@ class PayloadTest(unittest.TestCase):
         for case, forms, expected_forms in test_cases:
             with self.subTest(case=case):
                 self.assertEqual(
-                    build_document_payload(document, forms),
+                    build_supplemental_payload(document, forms),
                     {"document_id": 1, "file_name": "zoning.pdf", "document_type": "PDF", "forms": expected_forms},
                 )
 
-    def test_document_payload_excludes_full_text(self):
-        payload = build_document_payload(make_document(1), [])
+    def test_supplemental_payload_excludes_full_text(self):
+        payload = build_supplemental_payload(make_document(1), [])
 
         self.assertNotIn("PlainTextContent", payload)
         self.assertNotIn("plain_text_content", payload)
@@ -234,7 +234,7 @@ class ApiKeyTest(unittest.TestCase):
     @patch("qdrant.get_config")
     @patch("qdrant.SentenceTransformer")
     @patch("qdrant.DocumentDatabase")
-    @patch("qdrant.get_qdrant_host", return_value=QDRANT_URL)
+    @patch("qdrant.get_qdrant_host", return_value=DUMMY_QDRANT_URL)
     @patch("qdrant.QdrantClient")
     def test_client_uses_role_key(self, mock_client_class, *_):
         both_keys = {WRITE_KEY_ENV: "write-key", READ_KEY_ENV: "read-key"}
@@ -254,7 +254,7 @@ class ApiKeyTest(unittest.TestCase):
                     client_class(api_key=api_key)
 
                 mock_client_class.assert_called_once_with(
-                    url=QDRANT_URL, api_key=expected_key, timeout=3600, prefer_grpc=False
+                    url=DUMMY_QDRANT_URL, api_key=expected_key, timeout=3600, prefer_grpc=False
                 )
 
     @patch("qdrant.get_device", return_value="cpu")
@@ -283,7 +283,7 @@ class ApiKeyTest(unittest.TestCase):
 
 
 class QdrantWriterTest(unittest.TestCase):
-    @patch("qdrant.get_qdrant_host", return_value=QDRANT_URL)
+    @patch("qdrant.get_qdrant_host", return_value=DUMMY_QDRANT_URL)
     @patch("qdrant.DocumentDatabase")
     @patch("qdrant.QdrantClient")
     def setUp(self, mock_client_class, mock_db_class, mock_get_host):
@@ -312,9 +312,9 @@ class QdrantWriterTest(unittest.TestCase):
     def test_initialize_collections(self):
         # (case, existing collections, expected created collections)
         test_cases = [
-            ["creates every missing collection", set(), [TEXT_COLLECTION, "images", "tables", DOCUMENT_COLLECTION]],
-            ["skips existing collections", {TEXT_COLLECTION, "images", "tables"}, [DOCUMENT_COLLECTION]],
-            ["nothing to create", {TEXT_COLLECTION, "images", "tables", DOCUMENT_COLLECTION}, []],
+            ["creates every missing collection", set(), [TEXT_COLLECTION, "images", "tables", SUPPLEMENTAL_DOCUMENTS_COLLECTION]],
+            ["skips existing collections", {TEXT_COLLECTION, "images", "tables"}, [SUPPLEMENTAL_DOCUMENTS_COLLECTION]],
+            ["nothing to create", {TEXT_COLLECTION, "images", "tables", SUPPLEMENTAL_DOCUMENTS_COLLECTION}, []],
         ]
 
         for case, existing, expected_created in test_cases:
@@ -344,7 +344,7 @@ class QdrantWriterTest(unittest.TestCase):
             configs[TEXT_COLLECTION],
             {TEXT_VECTOR: models.VectorParams(size=1024, distance=models.Distance.COSINE)},
         )
-        self.assertIsNone(configs[DOCUMENT_COLLECTION])
+        self.assertIsNone(configs[SUPPLEMENTAL_DOCUMENTS_COLLECTION])
 
     @patch("qdrant.UPSERT_BATCH_SIZE", 2)
     def test_upsert_data(self):
@@ -361,10 +361,10 @@ class QdrantWriterTest(unittest.TestCase):
         self.assertEqual(
             self.mock_client.upsert.call_args_list,
             [
-                call(collection_name=DOCUMENT_COLLECTION, points=[
-                    models.PointStruct(id=1, vector={}, payload=build_document_payload(
+                call(collection_name=SUPPLEMENTAL_DOCUMENTS_COLLECTION, points=[
+                    models.PointStruct(id=1, vector={}, payload=build_supplemental_payload(
                         self.document_1, [make_form(5, document_id=1)])),
-                    models.PointStruct(id=2, vector={}, payload=build_document_payload(self.document_2, [])),
+                    models.PointStruct(id=2, vector={}, payload=build_supplemental_payload(self.document_2, [])),
                 ], wait=True),
                 call(collection_name=TEXT_COLLECTION,
                      points=[chunk_point(chunks[0], self.document_1), chunk_point(chunks[1], self.document_1)],
@@ -422,7 +422,7 @@ class QdrantWriterTest(unittest.TestCase):
 
         self.assertEqual(
             [entry for entry in self._client_calls() if entry[0] == "upsert"],
-            [("upsert", DOCUMENT_COLLECTION), ("upsert", TEXT_COLLECTION)],
+            [("upsert", SUPPLEMENTAL_DOCUMENTS_COLLECTION), ("upsert", TEXT_COLLECTION)],
         )
 
     def test_upsert_data_missing_document(self):
@@ -469,7 +469,7 @@ class QdrantWriterTest(unittest.TestCase):
                 None,
                 [
                     call(collection_name=TEXT_COLLECTION, points_selector=document_filter(1), wait=True),
-                    call(collection_name=DOCUMENT_COLLECTION,
+                    call(collection_name=SUPPLEMENTAL_DOCUMENTS_COLLECTION,
                          points_selector=models.PointIdsList(points=[1]), wait=True),
                 ],
             ],
@@ -497,7 +497,7 @@ class QdrantWriterTest(unittest.TestCase):
         self.assertEqual(result, [20, 21])
         self.assertEqual(
             self._client_calls(),
-            [("upsert", DOCUMENT_COLLECTION), ("upsert", TEXT_COLLECTION), ("delete", TEXT_COLLECTION)],
+            [("upsert", SUPPLEMENTAL_DOCUMENTS_COLLECTION), ("upsert", TEXT_COLLECTION), ("delete", TEXT_COLLECTION)],
         )
         self.mock_client.delete.assert_called_once_with(
             collection_name=TEXT_COLLECTION, points_selector=document_filter(1, [20, 21]), wait=True
@@ -534,7 +534,7 @@ class QdrantReaderTest(unittest.TestCase):
     @patch("qdrant.get_device", return_value="mps")
     @patch("qdrant.get_config")
     @patch("qdrant.SentenceTransformer")
-    @patch("qdrant.get_qdrant_host", return_value=QDRANT_URL)
+    @patch("qdrant.get_qdrant_host", return_value=DUMMY_QDRANT_URL)
     @patch("qdrant.QdrantClient")
     def setUp(self, mock_client_class, mock_get_host, mock_sentence_transformer, mock_get_config, mock_get_device):
         self.mock_client = mock_client_class.return_value
@@ -608,12 +608,12 @@ class QdrantReaderTest(unittest.TestCase):
         self.mock_client.retrieve.return_value = []
 
         self.reader.search("query")
-        self.reader.get_documents([1])
+        self.reader.get_supplemental_documents([1])
 
         called = {name.split(".")[0] for name, _, _ in self.mock_client.mock_calls}
         self.assertLessEqual(called, {"collection_exists", "query_points", "retrieve"})
 
-    def test_get_documents(self):
+    def test_get_supplemental_documents(self):
         payload_1 = {"document_id": 1, "file_name": "one.pdf", "document_type": "PDF", "forms": []}
         payload_2 = {"document_id": 2, "file_name": "two.pdf", "document_type": "PDF", "forms": []}
 
@@ -634,12 +634,12 @@ class QdrantReaderTest(unittest.TestCase):
                 self.mock_client.reset_mock(return_value=True, side_effect=True)
                 self.mock_client.retrieve.return_value = records
 
-                result = self.reader.get_documents(document_ids)
+                result = self.reader.get_supplemental_documents(document_ids)
 
                 self.assertEqual(result, expected_result)
                 self.assertEqual(list(result), document_ids)
                 self.mock_client.retrieve.assert_called_once_with(
-                    collection_name=DOCUMENT_COLLECTION, ids=document_ids, with_payload=True
+                    collection_name=SUPPLEMENTAL_DOCUMENTS_COLLECTION, ids=document_ids, with_payload=True
                 )
 
 

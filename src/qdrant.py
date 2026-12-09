@@ -12,7 +12,7 @@ from utils.device import clean_device_memory, get_device
 from utils.load_config import get_config, get_qdrant_host
 
 TEXT_COLLECTION = "text"
-DOCUMENT_COLLECTION = "documents"
+SUPPLEMENTAL_DOCUMENTS_COLLECTION = "supplemental_documents"
 TEXT_VECTOR = "chunks"
 TEXT_VECTOR_SIZE = 1024
 UPSERT_BATCH_SIZE = 32
@@ -67,14 +67,17 @@ def _api_key(api_key: Optional[str], env_var: str) -> str:
 def _connect(url: Optional[str], api_key: str) -> QdrantClient:
     """Creates an authenticated Qdrant HTTP client.
 
-    Args:
+    Args:READ_KEY_ENV
         url: Qdrant server URL, or None to use the configured host.
         api_key: Key used to authenticate requests.
 
     Returns:
         A connected ``QdrantClient``.
     """
-    return QdrantClient(url=url or get_qdrant_host(), api_key=api_key, timeout=3600, prefer_grpc=False)
+    logger.debug("Connecting to Qdrant")
+    client = QdrantClient(url=url or get_qdrant_host(), api_key=api_key, timeout=3600, prefer_grpc=False)
+    logger .debug("Connected to Qdrant")
+    return client
 
 
 def _as_text(value: Any) -> Any:
@@ -129,24 +132,26 @@ def build_chunk_payload(chunk: ChunkModel, document: Optional[DocumentModel]) ->
     }
 
 
-def build_document_payload(document: DocumentModel, forms: Iterable[FormModel]) -> dict[str, Any]:
-    """Builds the payload stored with a document point in the documents collection.
+def build_supplemental_payload(document: DocumentModel, forms: Iterable[FormModel]) -> dict[str, Any]:
+    """Builds the payload stored with a supplemental point: one text document's forms.
 
-    Forms are stored once per document rather than on each chunk to keep
-    chunk payloads small. Full document text is not included.
+    Forms are stored once per text document rather than on each chunk to keep
+    chunk payloads small. The text document's identifiers are included so a
+    form referenced on its own can still name its source. Full document text
+    is not included.
 
     Args:
-        document: Document row to describe.
+        document: Text document the forms were extracted from.
         forms: Forms extracted from the document. May be empty.
 
     Returns:
-        Payload dict with document identifiers and a list of form dicts using
-        the snake_case keys from ``FORM_FIELDS``.
+        Payload dict with the text document's identifiers and a list of form
+        dicts using the snake_case keys from ``FORM_FIELDS``.
 
     Example:
-        The writer groups forms by document, then builds one point each::
+        The writer groups forms by text document, then builds one point each::
 
-            payload = build_document_payload(document, forms_by_document.get(document.DocumentId, []))
+            payload = build_supplemental_payload(document, forms_by_document.get(document.DocumentId, []))
             payload["forms"][0]["form_title"]   # "Zoning Lot Form"
     """
     payload = {key: getattr(document, field) for field, key in DOCUMENT_FIELDS.items()}
@@ -180,8 +185,8 @@ class QdrantWriter:
         """Creates any missing collections and the ``document_id`` payload index.
 
         Existing collections are left untouched, so this is safe to run on
-        every run. The documents collection has no vectors because its
-        points are only fetched by ID.
+        every run. The supplemental documents collection has no vectors
+        because its points are only fetched by ID.
         """
         collections = {
             TEXT_COLLECTION: {
@@ -189,7 +194,7 @@ class QdrantWriter:
             },
             "images": {"images": models.VectorParams(size=512, distance=models.Distance.COSINE)},
             "tables": {"tables": models.VectorParams(size=512, distance=models.Distance.COSINE)},
-            DOCUMENT_COLLECTION: None,
+            SUPPLEMENTAL_DOCUMENTS_COLLECTION: None,
         }
         for collection_name, vectors_config in collections.items():
             if self.client.collection_exists(collection_name=collection_name):
@@ -267,13 +272,14 @@ class QdrantWriter:
         return chunk_ids
 
     def delete_document_points(self, document_id: int, keep_chunk_ids: Optional[Sequence[int]] = None) -> None:
-        """Deletes a document's chunk points, and its document point when fully removed.
+        """Deletes a text document's chunk points, and its supplemental point when fully removed.
 
         Args:
-            document_id: Document whose points are deleted.
+            document_id: Text document whose points are deleted.
             keep_chunk_ids: Chunk IDs to keep. None removes the whole document,
-                including its document point. A list keeps those chunks and the
-                document point, which is how a replacement drops stale chunks.
+                including its supplemental point. A list keeps those chunks and
+                the supplemental point, which is how a replacement drops stale
+                chunks.
         """
         self.client.delete(
             collection_name=TEXT_COLLECTION,
@@ -287,16 +293,16 @@ class QdrantWriter:
         )
         if keep_chunk_ids is None:
             self.client.delete(
-                collection_name=DOCUMENT_COLLECTION,
+                collection_name=SUPPLEMENTAL_DOCUMENTS_COLLECTION,
                 points_selector=models.PointIdsList(points=[document_id]),
                 wait=True,
             )
 
     def _upsert_chunks(self, chunk_rows: Sequence[ChunkModel]) -> Iterator[tuple[list[int], set[int]]]:
-        """Upserts document points, then chunk points in batches, yielding after each batch.
+        """Upserts supplemental points, then chunk points in batches, yielding after each batch.
 
-        Document points go first so a reader never sees a chunk whose document
-        is missing. Chunks without a bytes embedding are skipped with a warning.
+        Supplemental points go first so a reader never sees a chunk whose
+        forms are missing. Chunks without a bytes embedding are skipped with a warning.
         This is a generator: nothing is written until the caller iterates it.
 
         Args:
@@ -312,7 +318,7 @@ class QdrantWriter:
         if not embedded:
             return
         documents = self.db.get_document_by_id(sorted({row.DocumentId for row in embedded}))
-        self._upsert_documents(documents)
+        self._upsert_forms(documents)
         for start in range(0, len(embedded), UPSERT_BATCH_SIZE):
             batch = embedded[start:start + UPSERT_BATCH_SIZE]
             points = [
@@ -326,11 +332,11 @@ class QdrantWriter:
             self.client.upsert(collection_name=TEXT_COLLECTION, points=points, wait=True)
             yield [row.ChunkId for row in batch], {row.DocumentId for row in batch}
 
-    def _upsert_documents(self, documents: dict[int, Optional[DocumentModel]]) -> None:
-        """Upserts one vectorless point per document, with its forms in the payload.
+    def _upsert_forms(self, documents: dict[int, Optional[DocumentModel]]) -> None:
+        """Upserts one vectorless supplemental point per text document, holding its forms.
 
         Args:
-            documents: Documents keyed by ID, as returned by
+            documents: Text documents keyed by ID, as returned by
                 ``DocumentDatabase.get_document_by_id``. None entries are skipped.
         """
         found = [document for document in documents.values() if document is not None]
@@ -343,11 +349,11 @@ class QdrantWriter:
             models.PointStruct(
                 id=document.DocumentId,
                 vector={},
-                payload=build_document_payload(document, forms_by_document.get(document.DocumentId, [])),
+                payload=build_supplemental_payload(document, forms_by_document.get(document.DocumentId, [])),
             )
             for document in found
         ]
-        self.client.upsert(collection_name=DOCUMENT_COLLECTION, points=points, wait=True)
+        self.client.upsert(collection_name=SUPPLEMENTAL_DOCUMENTS_COLLECTION, points=points, wait=True)
 
 
 class QdrantReader:
@@ -402,20 +408,17 @@ class QdrantReader:
         finally:
             clean_device_memory()
 
-    def get_documents(self, document_ids: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
-        """Fetches document payloads by ID.
+    def get_supplemental_documents(self, document_ids: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
+        """Fetches the supplemental payloads (forms) for text documents by ID.
 
         Args:
-            document_ids: Documents to fetch.
+            document_ids: Text documents whose forms are fetched.
 
         Returns:
             Payloads keyed by document ID, in the order requested. IDs with no
-            stored document map to None.
+            supplemental point map to None.
         """
-        records = self.client.retrieve(collection_name=DOCUMENT_COLLECTION, ids=list(document_ids), with_payload=True)
+        records = self.client.retrieve(collection_name=SUPPLEMENTAL_DOCUMENTS_COLLECTION, ids=list(document_ids), with_payload=True)
         found = {record.id: record.payload for record in records}
         return {document_id: found.get(document_id) for document_id in document_ids}
 
-
-if __name__ == "__main__":
-    print(QdrantReader().search("Information about taxes?"))
