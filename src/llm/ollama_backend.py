@@ -87,5 +87,5 @@ class OllamaBackend(LLMBackend):
 
         return "".join(parts)
 
-    def get_response(self, raw: dict[str, str]) -> str:
+    def get_text_response(self, raw: dict[str, str]) -> str:
         return json.loads(raw).get("answer", None)

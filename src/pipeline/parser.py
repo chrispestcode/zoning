@@ -17,8 +17,15 @@ from utils.load_config import get_config
 
 
 class InvalidFileException(Exception):
-    def __init__(self, file_path):
-        Exception.__init__(self, f"Invalid file path: {file_path}")
+    def __init__(self, file_path, msg):
+        Exception.__init__(self, f"Invalid file path: {file_path}. {msg}")
+
+class InvalidDocumentException(Exception):
+    def __init__(self, document_name, document_id=None):
+        Exception.__init__(self, f"[document id: {document_id}] Invalid document: {document_name}")
+
+class ModelInitializationError(Exception):
+   pass
 
 class PdfParser:
 
@@ -53,12 +60,10 @@ class PdfParser:
     def _initialize_models(self):
         """Initialize models with memory optimizations"""
         try:
-            
-            
             logger.info("Models initialized successfully")
         except Exception as e:
             logger.error(f"Error initializing models: {e}")
-            raise
+            raise ModelInitializationError()
         finally:
             self._clean_cuda()
 
@@ -68,22 +73,23 @@ class PdfParser:
         file_path = file_path.replace("\\", "/").lstrip("/")
         if (Path(file_path).suffix.lower() != ".pdf"
                 or not Path(file_path).suffix):
-            raise InvalidFileException(file_path)
+            raise InvalidFileException(file_path, "File type is not supported.")
         file_stem = Path(file_path).stem
 
-        has_only_valid_chars = bool(re.match(r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$", file_stem))
+        has_only_valid_chars = bool(re.match(r"^[a-zA-Z0-9][a-zA-Z0-9 _–—.,()-]*$", file_stem))
         if not has_only_valid_chars:
-            raise InvalidFileException(file_path)
+            raise InvalidFileException(file_path, "Only alphanumeric, whitespace, and select special characters are permitted:"
+                                                  "\n such as: - _ – . — . , ( ) \n")
 
         if Path(file_stem).name != file_stem:
-            raise InvalidFileException(file_path)
+            raise InvalidFileException(file_path, "Error with file stem during path resolution")
 
         base = Path(base_dir).resolve()
-        target = (base / file_path).resolve()
+        target = Path(file_path).resolve()
 
         if target.is_relative_to(base) and target != base:
             return target
-        raise InvalidFileException(file_path)
+        raise InvalidFileException(target, f"Error during file resolution: Target file path is not relative to {base}.")
 
     def get_document_data(self, file_path: str) -> dict | None:
         self._clean_cuda()
@@ -118,13 +124,13 @@ class PdfParser:
         document_data = self.get_document_data(file_path)
         if not document_data:
             logger.debug(f'Document could not be processed: {filename_for_logging}')
-            return -1
+            raise InvalidDocumentException(file_path)
         
         document_id = self.db.insert_document(document_data)
         log_ctx = logger.bind(filename=filename_for_logging, document_id=document_id) #noqa: Needed for sub-element processing
         if document_id == -1:
             logger.error(f"Failed to store document text or get document_id for {filename_for_logging}. Skipping image and table storage.")
-            return -1
+            raise InvalidDocumentException(filename_for_logging, document_id)
         log_ctx.info(f"Successfully stored text and obtained document_id {document_id}.")
         log_ctx.info(f"Document processing completed: {time.time() - start_time:.2f} seconds")
         return document_id

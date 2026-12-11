@@ -250,7 +250,8 @@ class QdrantWriter:
         """Replaces a document's chunks: upserts the new ones, then deletes the rest.
 
         Upserting first means searches keep finding the document while the
-        replacement runs.
+        replacement runs. Stale chunks are deleted only once every new chunk
+        has been upserted, so a failed replacement never removes the document.
 
         Args:
             document_id: Document being replaced.
@@ -260,14 +261,22 @@ class QdrantWriter:
             IDs of the chunks that were upserted.
 
         Raises:
-            ValueError: If ``chunk_rows`` is empty or contains a chunk from
-                another document.
+            ValueError: If ``chunk_rows`` is empty, contains a chunk from
+                another document, or contains a chunk without a bytes embedding.
+            RuntimeError: If the upserted chunks differ from ``chunk_rows``; the
+                stale chunks are then left in place.
         """
         if not chunk_rows:
             raise ValueError("Replacement requires at least one chunk; use delete_document_points instead")
         if any(row.DocumentId != document_id for row in chunk_rows):
             raise ValueError(f"All chunks must belong to DocumentId {document_id}")
+        unembedded = [row.ChunkId for row in chunk_rows if not isinstance(row.Embedding, bytes)]
+        if unembedded:
+            raise ValueError(f"Chunks {unembedded} have no bytes embedding; replacement aborted")
         chunk_ids = [chunk_id for ids, _ in self._upsert_chunks(chunk_rows) for chunk_id in ids]
+        if set(chunk_ids) != {row.ChunkId for row in chunk_rows}:
+            raise RuntimeError(f"Upserted chunks {sorted(set(chunk_ids))} do not match the replacement for "
+                               f"DocumentId {document_id}; stale chunks were not deleted")
         self.delete_document_points(document_id, keep_chunk_ids=chunk_ids)
         return chunk_ids
 

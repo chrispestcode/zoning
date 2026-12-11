@@ -48,7 +48,10 @@ def parse_documents() -> None:
     files = collect_pdf_files(get_config().get_config_path("paths", "data"))
     parser = PdfParser()
     for file in files:
-        parser.process_pdf(file)
+        try:
+            parser.process_pdf(file)
+        except:
+            logger.error(f"Error processing {file}")
 
 
 def chunk_documents() -> None:

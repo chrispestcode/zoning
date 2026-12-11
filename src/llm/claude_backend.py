@@ -62,7 +62,7 @@ class ClaudeBackend(LLMBackend):
             logger.error(f"Claude API error: {exc}")
             raise RuntimeError("Claude backend request failed.") from exc
 
-    def get_response(self, raw: dict[str,str]) -> str:
+    def get_text_response(self, raw: dict[str,str]) -> str:
         return self._format_llm_json_response(raw).get('answer', None)
 
     def _format_llm_json_response(self, raw: str) -> dict[str, str]:

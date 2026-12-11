@@ -181,7 +181,7 @@ async def run_evaluation_metrics(cg: Union[ContentGenerator|None] , question, co
 # ============================================================================
 
 def _evals_dir() -> Path:
-    return config.get_config_path(get_config(), 'paths', 'evals')
+    return config.get_config_path('paths', 'evals')
 
 def _evals_log_dir() -> Path:
     return config.get_config_path(get_config(), 'paths', 'logs', 'evals')
@@ -333,7 +333,7 @@ async def evaluate_generation(eval_file: Path):
             continue
        # Run evaluation metrics
         results = await run_evaluation_metrics(cg, question=eval.Question, context="|".join(chunks),
-                                               answer=response["text_response"], expected_answer=eval.Answer)
+                                               answer=response, expected_answer=eval.Answer)
         results_dict[idx] =  {'question': eval.Question, **results}
 
     output_path = output_dir / f"evals_{datetime.now():%Y%m%d_%H%M%S}.csv"

@@ -116,7 +116,7 @@ if search_button and st.session_state.query:
         try:
             response = requests.post(API_URL, json={"query": query_text})
             response.raise_for_status()
-            st.session_state.results = response.json().get("response", {}).get("text_response")
+            st.session_state.results = response.json().get("response", {})
             if not st.session_state.results:
                 raise InvalidMessageException("Text could not be retrieved from response.")
         except requests.exceptions.RequestException as e:

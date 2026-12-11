@@ -48,7 +48,7 @@ class ContentGenerator:
                 prompt=chunk,
                 temperature=0.85,
             )
-            key_points: list[str] =  self.format_llm_json_response(raw).get("key-points", [])
+            key_points: list[str] =  self._backend.format_llm_json_response(raw).get("key-points", [])
             if not key_points:
                 logger.warning("Did not generate derivative chunks for given chunk")
             return key_points
@@ -71,7 +71,7 @@ class ContentGenerator:
                 prompt=text,
                 temperature=0.34,
             )
-            qa_pairs: list[Any] = self.format_llm_json_response(raw).get("questions_and_answers", [])
+            qa_pairs: list[Any] = self._backend._format_llm_json_response(raw).get("questions_and_answers", [])
 
             if not qa_pairs:
                 logger.warning("Did not generate QA pairs for given text")
@@ -106,7 +106,7 @@ class ContentGenerator:
         except Exception as exc:
             logger.error(f"{exc}")
 
-        return self.format_llm_json_response(raw)
+        return self._backend.format_llm_json_response(raw)
 
     async def get_chunk_response(self, query: str, chunks: List[str]) -> dict[str, str]:
         """Answer a user query using the supplied context chunks.
@@ -128,14 +128,14 @@ class ContentGenerator:
                 prompt="\n".join(input_parts),
             )
             try:
-                answer = self._backend.get_response(raw)
+                answer = self._backend.get_text_response(raw)
             except Exception as exc:
                 logger.error(f"get_chunk_response failed for: {exc} \n ==== RESPONSE ===== \n {raw}")
                 raise
             if not answer:
                 logger.warning("Did not generate response for given query")
-            return {"text_response": answer}
+            return answer
         except Exception as exc:
             # TODO: DLQ raw text needs to be added
             logger.error(f"get_chunk_response failed: {exc}")
-            return {"text_response": "An error occurred while generating the response."}
+            return "An error occurred while generating the response."

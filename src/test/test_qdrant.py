@@ -64,6 +64,27 @@ def make_chunk(chunk_id, document_id=1, text="chunk text", embedding=None):
     )
 
 
+def unembedded_chunk(chunk_id, embedding, document_id=1):
+    """Builds a chunk row whose embedding is missing or not stored as bytes.
+
+    Args:
+        chunk_id: Chunk primary key.
+        embedding: The invalid embedding value, such as None or a string.
+        document_id: Parent document.
+
+    Returns:
+        A ``ChunkModel`` like ``make_chunk`` but with ``embedding`` in place.
+
+    Example:
+        A replacement that must be refused before anything is written::
+
+            self.writer.replace_document_points(1, [unembedded_chunk(20, "not bytes")])
+    """
+    chunk = make_chunk(chunk_id, document_id)
+    chunk.Embedding = embedding
+    return chunk
+
+
 def make_document(document_id, file_name="example.pdf"):
     """Builds a document row as returned by ``get_document_by_id``.
 
@@ -509,6 +530,8 @@ class QdrantWriterTest(unittest.TestCase):
         test_cases = [
             ["no chunks", [], "at least one chunk"],
             ["chunk from another document", [make_chunk(20, 1), make_chunk(21, 2)], "DocumentId 1"],
+            ["chunk without embedding", [make_chunk(20, 1), unembedded_chunk(21, None)], r"\[21\]"],
+            ["chunk with non-bytes embedding", [unembedded_chunk(20, "not bytes")], r"\[20\]"],
         ]
 
         for case, chunks, expected_message in test_cases:
@@ -520,6 +543,15 @@ class QdrantWriterTest(unittest.TestCase):
 
                 self.mock_client.upsert.assert_not_called()
                 self.mock_client.delete.assert_not_called()
+
+    def test_replace_document_points_incomplete_upsert_skips_delete(self):
+        chunks = [make_chunk(20, 1), make_chunk(21, 1)]
+
+        with patch.object(self.writer, "_upsert_chunks", return_value=iter([([20], {1})])):
+            with self.assertRaisesRegex(RuntimeError, "stale chunks were not deleted"):
+                self.writer.replace_document_points(1, chunks)
+
+        self.mock_client.delete.assert_not_called()
 
     def test_replace_document_points_upsert_failure_skips_delete(self):
         self.mock_client.upsert.side_effect = RuntimeError("forbidden")

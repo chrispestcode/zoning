@@ -22,7 +22,7 @@ from models.contracts import (
     Status,
     TableDataModel,
 )
-from utils.load_config import get_config
+from utils.load_config import PROJECT_ROOT, get_config
 
 
 class InvalidPathException(Exception):
@@ -41,13 +41,24 @@ class DocumentDatabase:
     """
 
     def __init__(self, db_name= None, initialize_tables = True):
+        """Open the document database, optionally creating its tables.
+
+        Args:
+            db_name: Path to the database file. When omitted, the configured database
+                path is used, and it must resolve to a location inside the project root.
+            initialize_tables: Whether to create any missing tables on construction.
+
+        Raises:
+            InvalidPathException: If the configured database path resolves outside the
+                project root.
+        """
         if not db_name:
             config = get_config()
-            path = config.get_config_path('paths', 'database')
-            if not Path(path).exists():
-                raise InvalidPathException("Invalid path provided for database")
+            path = config.get_config_path('paths', 'database').resolve()
+            base = PROJECT_ROOT.resolve()
+            if not path.is_relative_to(base):
+                raise InvalidPathException(f"Invalid path provided for database: {path} must be inside {base}")
             self.db_name = path.as_posix()
-
         else:
             self.db_name = db_name
 
@@ -885,7 +896,7 @@ class DocumentDatabase:
             "error": str(error),
         }
         try:
-            review_path = get_config().get_config_path(get_config(), "paths", "review_queue")
+            review_path = get_config().get_config_path("paths", "review_queue")
             review_path.parent.mkdir(parents=True, exist_ok=True)
             with open(review_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry) + "\n")
