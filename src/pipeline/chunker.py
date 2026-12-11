@@ -7,15 +7,15 @@ from loguru import logger
 from dao.document_database import DocumentDatabase
 from models.contracts import DocumentModel, Status
 from utils.device import clean_device_memory, get_device
-
+from utils.load_config import get_config
 IMAGE_RESOLUTION_SCALE = 2.0
 
 class Chunker:
     def __init__(self):
 
         device = get_device()
-
-        model_name = "BAAI/bge-large-en-v1.5"# Normalize embeddings for cosine similarity
+        config = get_config()
+        model_name = config.get_config_path("models", "embedding_model")
         model_kwargs = {'device': device}
         encode_kwargs = {'normalize_embeddings': True}
   

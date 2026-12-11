@@ -2,6 +2,57 @@
 
 **Current stage: unit tests only.** Unit tests are written as part of each phase. Every other layer below is designed here for review and deferred until its phase.
 
+- [Running the unit tests](#running-the-unit-tests)
+- [Test layers](#test-layers)
+  - [Database rule](#database-rule)
+- [1. Known issues that shape these tests](#1-known-issues-that-shape-these-tests)
+- [2. Shared infrastructure](#2-shared-infrastructure)
+  - [Local services](#local-services)
+  - [Isolation](#isolation)
+  - [Vectors and fixtures](#vectors-and-fixtures)
+  - [Layout and commands](#layout-and-commands)
+- [3. DAO contract tests](#3-dao-contract-tests)
+  - [Coverage](#coverage)
+- [4. Integration tests](#4-integration-tests)
+  - [Qdrant (Phases 1–2)](#qdrant-phases-12)
+  - [Postgres (Phase 4)](#postgres-phase-4)
+  - [AWS (Phase 6)](#aws-phase-6)
+  - [Phase 3](#phase-3)
+- [5. Regression tests](#5-regression-tests)
+  - [Baseline](#baseline)
+  - [Pass criteria](#pass-criteria)
+  - [Limits](#limits)
+- [6. End-to-end tests](#6-end-to-end-tests)
+- [7. Static checks](#7-static-checks)
+- [8. IAM (Phase 6): manual](#8-iam-phase-6-manual)
+- [9. Not covered](#9-not-covered)
+- [10. Decisions](#10-decisions)
+- [11. Notes](#11-notes)
+
+## Running the unit tests
+
+This section gives the command that runs today's unit tests, which needs no services and no `make`.
+
+From the project root:
+
+```bash
+cd src
+uv run --with pytest python -m pytest test -q
+```
+
+- **Run from `src/`.** Modules import each other from the top level (`from dao.document_database import ...`), so `src/` must be on the import path.
+- **Use `python -m pytest`, not bare `pytest`.** `python -m` puts the current directory on the import path; bare `pytest` does not, and collection fails.
+- **`--with pytest`** supplies pytest for the run, because it is not a project dependency.
+
+Narrower runs, from `src/`:
+
+| Scope | Command |
+|---|---|
+| One file | `uv run --with pytest python -m pytest test/test_qdrant.py -q` |
+| One test class | `uv run --with pytest python -m pytest "test/test_backend.py::SearchEndpointTest" -q` |
+| Name match | `uv run --with pytest python -m pytest test -q -k upsert` |
+| Stop at first failure, show failures | `uv run --with pytest python -m pytest test -q -x -rf` |
+
 ## Test layers
 
 | Layer | What it proves | Runs against | When it runs | Speed |
@@ -82,6 +133,8 @@ test/
 | `make test-e2e-local` | starts compose, runs the fixture pipeline, then `test/e2e` |
 | `make test-e2e-staging` | `test/e2e` against the staging URLs, using staging secrets |
 | `make test-static` | ruff, import checks, config path check |
+
+These `make` targets are planned and do not exist yet. Until they do, use the command in [Running the unit tests](#running-the-unit-tests).
 
 ---
 
@@ -245,3 +298,66 @@ Open:
 4. CI scope: which layers run on every push and which on demand.
 5. Regression tolerances.
 6. Whether and how to restore neighbouring text retrieval.
+
+
+## 11. Notes
+* 
+* TODO: test plan
+* get_connection
+* transaction
+* _in_transaction
+* create_tables
+* is_file_processed
+* insert_document
+* insert_chunks
+* insert_images
+* insert_table_data
+* insert_form_data
+* insert_metadata
+* insert_derivatives
+* insert_qa_pairs
+* get_derivatives_by_document_id
+* get_derivatives
+* get_random_derivatives
+* get_qa_pairs
+* get_documents
+* get_images_not_completed
+* get_tables_not_completed
+* get_forms_not_completed
+* get_document_by_id
+* get_chunks
+* get_chunks_by_document_id
+* get_unique_chunk_ids_from_derivatives
+* is_document_generated
+* get_images
+* get_forms
+* get_forms_by_document_id
+* get_tables
+* get_chunks_by_ids
+* _record_failed_ids
+* get_image_by_id
+* get_table_by_id
+* get_form_by_id
+* get_metadata
+* get_metadata_by_document_id
+* insert_embedding_by_chunk_id
+* update_document_status
+* complete_documents
+* update_chunk_status
+* update_form_status
+* update_image_status
+* update_table_status
+
+
+per table:
+* validate input shape
+* validate failures
+* validate process -> existence of table, inserting, getting, inserting (idempotency), updates, delete
+* validate drop-proof
+* validate sql injection proof
+* validate db connection integrity
+* validate output shape
+
+per db:
+* validate cascading deletes
+* validate joins
