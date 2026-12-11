@@ -211,7 +211,7 @@ class FormModel(TimestampMixin, StatusMixin):
         ..., 
         description="Form text content. May be bytes or base64-encoded string in JSON."
     )
-    FormTitle: Union[bytes, str] = Field(
+    FormTitle: Union[bytes, str, None] = Field(
         ...,
         description="Form title text. May be bytes or base64-encoded string in JSON."
     )

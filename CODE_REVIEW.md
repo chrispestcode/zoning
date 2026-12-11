@@ -139,7 +139,7 @@ Chunks are inserted, and the document status is updated, in separate transaction
 A new `DocumentConverter` is built for each file, reloading docling's models every time. Build it once in `__init__`.
 
 ### 13. The databases aren't git-ignored
-`src/document_database.db` and `src/document_database.backup-2026-10-28.db` are about 300 MB each. A `git add .` would try to commit them, and GitHub rejects files over 100 MB.
+`src/dao/document_database.db` and `src/dao/document_database.backup-2026-10-28.db` are about 300 MB each. A `git add .` would try to commit them, and GitHub rejects files over 100 MB.
 
 **The fix.** Add `*.db` to `.gitignore`.
 

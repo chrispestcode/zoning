@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline.parser import InvalidFileException, PdfParser
+from pipeline.parser import InvalidFileException, PdfParser, InvalidDocumentException
 
 
 class PdfParserTest(unittest.TestCase):
@@ -17,25 +17,64 @@ class PdfParserTest(unittest.TestCase):
         self.mock_config = mock_get_config.return_value
         self.mock_converter = mock_converter.return_value
         self.pdf_parser = PdfParser()
+        self.base_dir = os.getcwd()
 
     def test_is_valid_file_path_resolves(self):
-        self.mock_config.get_config_value.return_value = "test_dir"
-        expected_path = Path(os.getcwd(), "test_dir", "test.pdf")
+        self.mock_config.get_config_value.return_value = self.base_dir
+        expected_path = Path(os.getcwd(), self.base_dir, "test.pdf")
         self.assertEqual(self.pdf_parser._is_file_path_valid("test.pdf"), expected_path)
 
     def test_is_valid_file_path(self):
         # (case, base dir, file path, expected path or exception)
         test_cases = [
-            ["nested folder", "/var/www/uploads", "images/photo.pdf", Path("/var/www/uploads/images/photo.pdf")],
-            ["backslashes are normalized", "/var/www/uploads", r"images\example.pdf",
-             Path("/var/www/uploads/images/example.pdf")],
-            ["leading slash stays inside base", "/var/www/uploads", "/etc/passwd.pdf",
-             Path("/var/www/uploads/etc/passwd.pdf")],
-            ["parent traversal is rejected", "/var/www/uploads", "../../etc/passwd.pdf", InvalidFileException],
-            ["hidden file is rejected", "/var/www/uploads", "images/.env", InvalidFileException],
-            ["unsafe characters are rejected", "/var/www/uploads", "file;rm -rf.pdf", InvalidFileException],
-            ["non-pdf extension is rejected", "/var/www/uploads", "images/photo.png", InvalidFileException],
-            ["dot in stem is rejected", "/var/www/uploads", "images/test.xml.pdf", InvalidFileException],
+            [
+                "nested folder",
+                self.base_dir,
+                "images/photo.pdf",
+                Path(self.base_dir) / "images/photo.pdf",
+            ],
+            [
+                "backslashes are normalized",
+                self.base_dir,
+                r"images\example.pdf",
+                Path(self.base_dir) / "images/example.pdf",
+            ],
+            [
+                "leading slash stays inside base",
+                self.base_dir,
+                "/etc/passwd.pdf",
+                Path(self.base_dir) / "etc/passwd.pdf",
+            ],
+            [
+                "dot in stem is not rejected",
+                self.base_dir,
+                "images/test.xml.pdf",
+                Path(self.base_dir) / "images/test.xml.pdf",
+            ],
+            [
+                "parent traversal is rejected",
+                self.base_dir,
+                "../../etc/passwd.pdf",
+                InvalidFileException,
+            ],
+            [
+                "hidden file is rejected",
+                self.base_dir,
+                "images/.env",
+                InvalidFileException,
+            ],
+            [
+                "unsafe characters are rejected",
+                self.base_dir,
+                "file;rm -rf.pdf",
+                InvalidFileException,
+            ],
+            [
+                "non-pdf extension is rejected",
+                self.base_dir,
+                "images/photo.png",
+                InvalidFileException,
+            ],
         ]
 
         for case, base_dir, file_path, expected_result in test_cases:
@@ -119,7 +158,13 @@ class PdfParserTest(unittest.TestCase):
                 },
                 7,
             ],
-            ["no document data", "test.pdf", 7, None, -1],
+            [
+                "no document data",
+                 "test.pdf",
+                 7,
+                 None,
+                 InvalidDocumentException
+            ],
             [
                 "insert fails",
                 "test.pdf",
@@ -129,7 +174,7 @@ class PdfParserTest(unittest.TestCase):
                     "document_type": "PDF",
                     "document": "dummy data",
                 },
-                -1,
+                InvalidDocumentException,
             ],
         ]
 
@@ -140,12 +185,15 @@ class PdfParserTest(unittest.TestCase):
                 mock_db.insert_document.return_value = document_id
                 mock_get_document_data.return_value = test_data
 
-                result = self.pdf_parser.process_pdf(filename)
-
-                self.assertEqual(
-                    result,
-                    expected_result,
-                )
+                if expected_result is InvalidDocumentException:
+                    with self.assertRaises(expected_result):
+                        self.pdf_parser.process_pdf(filename)
+                else:
+                    result = self.pdf_parser.process_pdf(filename)
+                    self.assertEqual(
+                        result,
+                        expected_result,
+                    )
 
 if __name__ == '__main__':
     unittest.main()

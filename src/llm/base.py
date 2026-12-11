@@ -30,3 +30,26 @@ class LLMBackend(ABC):
         Raises:
             RuntimeError: If the backend fails to produce a response.
         """
+
+    @abstractmethod
+    def get_text_response(self, raw: dict[str,str]) -> str:
+        """ Get the text response from LLM object and return it as string
+
+        Args:
+            raw: Raw response from LLM
+
+        Returns:
+            The text response
+        """
+
+    @abstractmethod
+    def _format_llm_json_response(self, raw: str) -> dict[str, Any]:
+        """
+            Convert the raw response into an LLM JSON response.
+
+            Args:
+                raw: Raw JSON response from LLM
+
+            Returns:
+                LLM response as a JSON object
+        """

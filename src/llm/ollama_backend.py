@@ -49,7 +49,7 @@ class OllamaBackend(LLMBackend):
             "prompt": prompt,
             "format": "json",
             "do_sample": True,
-            **kwargs,
+            "options":{**kwargs}
         }
         try:
             response = requests.post(url=self._host, json=params)
@@ -86,3 +86,6 @@ class OllamaBackend(LLMBackend):
                 break
 
         return "".join(parts)
+
+    def get_text_response(self, raw: dict[str, str]) -> str:
+        return json.loads(raw).get("answer", None)

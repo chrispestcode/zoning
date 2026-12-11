@@ -4,9 +4,9 @@ import numpy as np
 from loguru import logger
 from sentence_transformers import SentenceTransformer
 from tqdm import tqdm
-from transformers import AutoModel, AutoTokenizer
+from transformers import AutoModel
 
-from document_database import DocumentDatabase
+from dao.document_database import DocumentDatabase
 from models.contracts import Status
 from utils.device import clean_device_memory, get_device
 from utils.load_config import get_config

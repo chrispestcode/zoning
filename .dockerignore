@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+.idea
+.vscode
+.open
+**/__pycache__
+**/*.db
+qdrant_storage
+src/corpus
+src/logs
+logs
+docs

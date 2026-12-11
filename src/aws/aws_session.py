@@ -25,19 +25,7 @@ class AwsSession:
             aws_secret_access_key=credentials['SecretAccessKey'],
             aws_session_token=credentials['SessionToken'],
             region_name=region_name,
-        )
+)
 
     def get_s3_client(self) -> AwsS3Client:
         return AwsS3Client(self._session.client('s3'))
-    
-if __name__ == "__main__":
-    session = AwsSession(
-        role_arn="arn:aws:iam::158179669543:role/s3-read-only",
-        region_name="us-east-1")
-    client = session.get_s3_client()
-    bucket = client.list_buckets()[1]
-    print(client.list_objects(bucket_name=bucket)['Contents'][0])
-# object_aws = (client.get_object(bucket_name=bucket, object_name='11766-Provider-Networks-508.pdf'))
-# with open('/home/tchrisp/projects/modern_search/logs/11766-Provider-Networks-508123.pdf', 'wb') as f:
-#     f.write(object_aws)
-
