@@ -15,9 +15,6 @@ COPY docker/requirements.txt docker/requirements.txt
 RUN pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r docker/requirements.txt
 
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-large-en-v1.5')" \
- && chown -R app:app /app
-
 COPY --chown=app:app pyproject.toml ./
 COPY --chown=app:app --chmod=755 docker/start.sh docker/start.sh
 COPY --chown=app:app src/__init__.py src/backend.py src/frontend.py src/qdrant.py src/content_generator.py src/config.yaml src/config.docker.yaml src/
